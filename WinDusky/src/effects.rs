@@ -1,6 +1,6 @@
 #![ allow (dead_code) ]
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicIsize, AtomicUsize, Ordering};
 use windows::Win32::UI::Magnification::MAGCOLOREFFECT;
 
 
@@ -274,4 +274,92 @@ impl ColorEffect {
         self.0.store (idx, Ordering::Release);
         COLOR_EFFECTS[idx]
     }
+
+
+    pub fn hue_rotate_theta (&self, deg:isize) -> MAGCOLOREFFECT {
+        static THETA : AtomicIsize = AtomicIsize::new(0);
+        let Ok(v) = THETA .fetch_update (
+            Ordering::Relaxed, Ordering::Relaxed,
+            |v| Some (((v + (deg % 360) + 360) % 360) as _)
+        ) else {
+            return COLOR_EFF__IDENTITY;
+        };
+        //Self::hue_rotate (v as _)
+        //Self::hue_rotation (v as _)
+        Self::mix_effects (&COLOR_EFF__IDENTITY, &COLOR_EFFECTS [self.0.load(Ordering::Acquire)], (v as f32) / 360.0 )
+    }
+    pub fn hue_frwd (&self) -> MAGCOLOREFFECT { self.hue_rotate_theta (10) }
+    //pub fn hue_bkwd (&self) -> MAGCOLOREFFECT { Self::hue_rotate_theta (-10) }
+
+    pub fn hue_bkwd (&self) -> MAGCOLOREFFECT {
+        Self::compose_effects (&self.hue_rotate_theta (-10), &COLOR_EFF__SMART_INVERSION_V3)
+    }
+
+    pub fn mix_bkwd (&self) -> MAGCOLOREFFECT { self.cycle_next() }
+    //pub fn mix_bkwd (&self) -> MAGCOLOREFFECT { self.hue_rotate_theta(10) }
+
+    //pub fn mix_frwd (&self) -> MAGCOLOREFFECT { self.cycle_prev() }
+    pub fn mix_frwd (&self) -> MAGCOLOREFFECT { self.hue_rotate_theta (-10) }
+
+
+
+    fn hue_rotate (theta: f32) -> MAGCOLOREFFECT { println!("rotate: {:?}",theta);
+        let theta = theta.to_radians();
+        let (cos_a, sin_a) = (theta.cos(), theta.sin());
+        let (lum_r, lum_g, lum_b) = (0.213, 0.715, 0.072);
+
+        MAGCOLOREFFECT { transform : [
+            lum_r + cos_a * (1.0 - lum_r) + sin_a * (-lum_r),
+            lum_g + cos_a * (-lum_g) + sin_a * (-lum_g),
+            lum_b + cos_a * (-lum_b) + sin_a * (1.0 - lum_b),
+            0.0, 0.0,
+            lum_r + cos_a * (-lum_r) + sin_a * 0.143,
+            lum_g + cos_a * (1.0 - lum_g) + sin_a * 0.140,
+            lum_b + cos_a * (-lum_b) + sin_a * -0.283,
+            0.0, 0.0,
+            lum_r + cos_a * (-lum_r) + sin_a * (-(1.0 - lum_r)),
+            lum_g + cos_a * (-lum_g) + sin_a * lum_g,
+            lum_b + cos_a * (1.0 - lum_b) + sin_a * lum_b,
+            0.0, 0.0,
+            0.0, 0.0, 0.0, 1.0, 0.0,  // alpha
+            0.0, 0.0, 0.0, 0.0, 1.0,  // bias
+        ] }
+    }
+
+    fn hue_rotation (theta: f32) -> MAGCOLOREFFECT { println!("rotate: {:?}",theta);
+        let theta = theta.to_radians();
+        let a = (1.0 + 2.0 * theta.cos()) / 3.0;
+        let b = (1.0 - theta.cos()) / 3.0;
+        let c = theta.sin() / (3f32.sqrt());
+
+        MAGCOLOREFFECT { transform : [
+            a,       b - c,    b + c,    0.0, 0.0,
+            b + c,   a,        b - c,    0.0, 0.0,
+            b - c,   b + c,    a,        0.0, 0.0,
+            0.0,     0.0,      0.0,      1.0, 0.0,
+            0.0,     0.0,      0.0,      0.0, 1.0,
+        ] }
+    }
+
+    pub fn compose_effects (a: &MAGCOLOREFFECT, b: &MAGCOLOREFFECT) -> MAGCOLOREFFECT {
+        let mut result = [0.0f32; 25];
+        for row in 0..5 {
+            for col in 0..5 {
+                result[row * 5 + col] = (0..5).map(|k| {
+                    a.transform[row * 5 + k] * b.transform[k * 5 + col]
+                }).sum();
+            }
+        }
+        MAGCOLOREFFECT { transform: result }
+    }
+
+    fn mix_effects (a: &MAGCOLOREFFECT, b: &MAGCOLOREFFECT, t: f32) -> MAGCOLOREFFECT {
+        let mut result = [0.0f32; 25];
+        for i in 0..25 {
+            result[i] = a.transform[i] * (1.0 - t) + b.transform[i] * t;
+        }
+        MAGCOLOREFFECT { transform: result }
+    }
+
+
 }

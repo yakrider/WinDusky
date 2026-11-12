@@ -76,10 +76,12 @@ See the config file for the full list and customization.
 WinDusky can automatically apply overlays based on:
 
 - **Luminance:** If a window is too bright, auto-apply a color effect.
+  After applying, Dusky re-checks the window a couple of times; if it has settled dark (e.g. a dark-mode app that briefly flashed white on restore), the overlay is automatically removed and that window is remembered as dark for the session.
 - **Executable Name:** Always apply an effect to specific apps.
 - **Window Class:** Apply effects to certain window types (e.g., dialogs).
 
 You can fine-tune these rules in the config file, including exclusions and effect selection.
+The post-apply re-check is controlled by the `auto_overlay_luminance__verify_*` settings.
 
 ---
 

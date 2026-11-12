@@ -33,7 +33,7 @@ fn main() {
     // this ensures any pending logs get flushed when the guard scope is dropped (e.g force exit, crash etc)
     let _guard = conf.setup_log_subscriber();
 
-    tracing::info! ("Initializing WinDusky ...");
+    tracing::info! (" ------------ [ WinDusky Startup ] ------------ ");
     let wd = dusky::WinDusky::init(conf) .expect("ERROR initialising WinDusky");
 
 

@@ -71,13 +71,13 @@ impl MagEffectAtomic {
         MagEffect::from(self).get()
     }
 
-    pub fn cycle (&self, forward: bool) -> MagEffect {
+    pub fn cycle (&self, forward: bool) -> (MagEffect, MagEffect) {
         // for magnification, we'll use non-wrapping cycling (i.e. clamp at [min,max] extremes)
         let incr = if forward { 1 } else { -1};
         let update_fn = |cur| Some ((cur as isize + incr) .clamp (0, MAX_MAG_LEVELS as isize) as u8);
-        let prior_level = self.0.try_update ( Ordering::AcqRel, Ordering::Acquire, update_fn );
-        let new_level = update_fn (prior_level.unwrap_or_else (|e| e)) .unwrap();
-        MagEffect (new_level)
+        let prior_level = self.0.try_update ( Ordering::AcqRel, Ordering::Acquire, update_fn ) .unwrap_or_else (|e| e);
+        let new_level = update_fn (prior_level) .unwrap();
+        (MagEffect (new_level), MagEffect (prior_level))
     }
 }
 
@@ -148,19 +148,23 @@ impl MagOverlay {
     pub(super) fn unapply_effect (&self) -> Option<MagEffect> {
         let prior = (&self.level).into();
         self.active.clear();
-        tracing::debug! ("Clearing Magnification Overlay!");
+        tracing::info! ("Clearing [Screen Magnification] Overlay!");
         //let _ = unsafe { MagSetFullscreenTransform (MAG_EFFECT_IDENTITY.get(), 0, 0) };
         // ^^ since we might be getting called from non-mag-init-thread, the caller should instead post req for mag refresh
         Some (prior)
     }
 
     pub(super) fn apply_mag_level_cycled (&self, forward: Option<bool>) -> MagEffect {
-        let level = if let Some(forward) = forward { self.level.cycle (forward) } else { (&self.level).into() };
-        self.active .store (level != *MAG_EFFECT_IDENTITY);
-        tracing::debug! ("Setting Screen Magnification to Level:{level:?}, i.e {:.2}x", level.get());
+        let (new_level, old_level) = if let Some(forward) = forward {
+            self.level.cycle (forward)
+        } else { ((&self.level).into(), (&self.level).into()) };
+        self.active .store (new_level != *MAG_EFFECT_IDENTITY);
+        if new_level != old_level {
+            tracing::info! ("Cycling [Screen Magnification] to Level:{new_level:?}, i.e {:.2}x", new_level.get());
+        }
         //self.refresh_mag_overlay();
         // ^^ since we might be getting called from non-mag-init-thread, the caller should instead post req for mag refresh
-        level
+        new_level
     }
 
 }

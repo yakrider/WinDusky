@@ -101,14 +101,17 @@ impl WinDusky {
                 // first, since we drive dusky from krusty-qbar, we'll ignore any fgnds from interacting there
                 // plus we'll filter out our own windows (from tray-icon), or the tray-window itself
                 // (this should make toggling based on cached-fgnd have less undesirable surprises)
-                if win_utils::get_exe_by_hwnd (hwnd) .is_some_and (|exe| {
-                    exe == "krustyboard.exe" ||
-                        exe == "WinDusky.exe" ||
-                        exe == "explorer.exe" && {
-                            let class = win_utils::get_win_class_by_hwnd (hwnd);
-                            class == "Shell_TrayWnd" || class == "TopLevelWindowForOverflowXamlIsland"
-                        }
-                }) {
+                // we'll fetch proc info once here .. the exe is needed for the filtering below, and the whole info
+                // gets passed down to auto-overlay eval so that it (and its retries) neednt re-query the process
+                let info = win_utils::get_proc_info (hwnd);
+                let exe = info.as_ref() .map (|i| i.exe.as_str()) .unwrap_or_default();
+                if exe == "krustyboard.exe" ||
+                    exe == "WinDusky.exe" ||
+                    exe == "explorer.exe" && {
+                        let class = win_utils::get_win_class_by_hwnd (hwnd);
+                        class == "Shell_TrayWnd" || class == "TopLevelWindowForOverflowXamlIsland"
+                    }
+                {
                     return
                 }
 
@@ -119,6 +122,7 @@ impl WinDusky {
                 self.occl_marked.set();
 
                 let overlays = self.overlays.read().unwrap();
+                tracing::debug! ("Foreground changed to {:?} [{:?}], overlay: {}", hwnd, exe, overlays.contains_key (&hwnd));
 
                 // now if this hwnd already had overlays, we just mark it, update our cache, and kick tray update
                 if let Some(overlay) = overlays .get (&hwnd) {
@@ -135,7 +139,10 @@ impl WinDusky {
                     overlay.resync_ov_z_order();
                 }
                 // finally we'll see if auto-overlay rules should apply to this
-                self.auto.handle_auto_overlay (hwnd, self);
+                // (if we couldnt get proc info, there's nothing we could overlay anyway)
+                if let Some (info) = info {
+                    self.auto.handle_auto_overlay (hwnd, info, self);
+                }
             }
 
             EVENT_SYSTEM_MINIMIZESTART | EVENT_SYSTEM_MINIMIZEEND | EVENT_SYSTEM_MOVESIZESTART | EVENT_SYSTEM_MOVESIZEEND |

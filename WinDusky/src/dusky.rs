@@ -55,7 +55,9 @@ enum DuskyReq {
     CycleColorEffect,
 
     OverlayCreate,
+    OverlayCreateAuto,
     OverlayRemove,
+    OverlayRemoveAuto,
 
     OverlayClearAll,
     OverridesClearAll,
@@ -229,8 +231,10 @@ impl WinDusky {
                     ToggleSelectedEff    => { self.handle_req__toggle_selected_effect (ColorEffect (msg.lParam.0 as _)); }
                     CycleColorEffect     => { self.handle_req__cycle_color_effect (msg.wParam.0 != 0); }
 
-                    OverlayCreate => { self.handle_req__overlay_create (Hwnd (msg.wParam.0 as _), ColorEffect (msg.lParam.0 as _)); }
-                    OverlayRemove => { self.handle_req__overlay_remove (Hwnd (msg.wParam.0 as _)); }
+                    OverlayCreate     => { self.handle_req__overlay_create (Hwnd (msg.wParam.0 as _), ColorEffect (msg.lParam.0 as _)); }
+                    OverlayCreateAuto => { self.handle_req__overlay_create_auto (Hwnd (msg.wParam.0 as _), ColorEffect (msg.lParam.0 as _)); }
+                    OverlayRemove     => { self.handle_req__overlay_remove (Hwnd (msg.wParam.0 as _)); }
+                    OverlayRemoveAuto => { self.handle_req__overlay_remove_auto (Hwnd (msg.wParam.0 as _)); }
 
                     OverlayClearAll   => { self.handle_req__clear_overlays(); }
                     OverridesClearAll => { self.auto.clear_user_overrides(); }
@@ -239,10 +243,10 @@ impl WinDusky {
                 }
 
                 None => match msg.message {
-                    WM_TIMER        => { self.refresh_overlays(); }
-                    WM_HOTKEY       => { self.handle_hotkeys (msg.wParam.0); }
-                    WM_DESTROY      => { self.handle_shutdown_req(); }
-                    _               => { DispatchMessageW (&msg); }
+                    WM_TIMER    => { self.refresh_overlays(); }
+                    WM_HOTKEY   => { self.handle_hotkeys (msg.wParam.0); }
+                    WM_DESTROY  => { self.handle_shutdown_req(); }
+                    _           => { DispatchMessageW (&msg); }
                 }
 
             };
@@ -257,12 +261,12 @@ impl WinDusky {
         if let Some (preset) = self.gamma_active.is_set() .then_some ( {
             GammaPreset::from (&self.gamma_preset)
         } ) {
-            info! ("Applying GammaPreset values from Preset : {:?}", preset.name());
+            info! ("Applying GammaPreset values from Preset : [{:?}]", preset.name());
             let spec = preset.get();
             let succeeded = gamma::set_screen_ramp_gbct (&spec.gbc, spec.color_temp);
             tray::update_tray__gamma_state (true, succeeded, Some(preset));
         } else {
-            info! ("Resetting Gamma values to Normal");
+            info! ("Resetting Gamma values to [Normal]");
             gamma::reset_screen_ramp();
             tray::update_tray__gamma_state (false, true, None);
         }
@@ -299,6 +303,7 @@ impl WinDusky {
 
     pub(crate) fn toggle_gamma_guard_enabled (&self) -> bool {
         let enabled = !self.gamma_guard_enabled.toggle();
+        info! ("Gamma guard [{}]", if enabled {"enabled"} else {"disabled"});
         tray::update_tray__gamma_guard_enable (enabled);
         enabled
     }
@@ -382,13 +387,14 @@ impl WinDusky {
         //else {}  // <- if we just toggled off fs-mode .. thats it, nothing more to do
 
         let effect = enabled .then_some (self.fs_overlay.effect.load());
+        info! ("Full-screen mode [{}] (effect: {})", if enabled {"enabled"} else {"disabled"}, effect.map_or ("none", |e| e.name()));
         tray::update_tray__full_screen_mode (enabled, effect);
     }
 
 
 
 
-    fn create_overlay (&self, target:Hwnd, effect:ColorEffect) {
+    fn create_overlay (&self, target:Hwnd, effect:ColorEffect, auto_applied: bool) {
         // Warning : This should only be called from overlay-manager thread
         if !target.is_valid() {
             warn! ("~~ WARNING ~~ Overlay creation request for {:?} .. Ignoring", &target);
@@ -399,7 +405,7 @@ impl WinDusky {
             warn! ("Ignoring overlay creation request for {:?} .. Overlay already exists!!", &target);
             return
         }
-        match Overlay::new (target, effect) {
+        match Overlay::new (target, effect, auto_applied) {
             Ok (overlay) => {
                 if overlays.is_empty() { self.ensure_timer_running() }
                 self.hosts.write().unwrap().insert(overlay.host);
@@ -408,12 +414,16 @@ impl WinDusky {
                 self.fgnd_ov_cache.store(target);
                 tray::update_tray__overlay_created (target, effect);
                 tray::update_tray__overlays_count (overlays.len());
-                info! ("Created Overlay on {:?} with effect: {:?}, tot: {:?}", target, effect.name(), overlays.len());
+                let kind = if auto_applied { "auto" } else { "user" };
+                let exe = win_utils::get_exe_by_hwnd (target) .unwrap_or_else (|| "?".into());
+                info! ("Created {} overlay on {:?} [{:?}] with effect: [{:?}] .. act-Ovs: {:?}", kind, target, exe, effect.name(), overlays.len());
             }
             Err (err) => {
+                let kind = if auto_applied { "auto" } else { "user" };
+                let exe = win_utils::get_exe_by_hwnd (target) .unwrap_or_else (|| "?".into());
                 warn! (
-                    "Failed to create Overlay on {:?} with effect: {:?}, tot: {:?} .. error: {:?}",
-                    target, effect.name(), overlays.len(), err
+                    "Failed to create {} overlay on {:?} [{:?}] with effect: {:?} .. act-Ovs: {:?} .. error: {:?}",
+                    kind, target, exe, effect.name(), overlays.len(), err
                 );
             }
         };
@@ -427,7 +437,8 @@ impl WinDusky {
             self.hosts.write().unwrap().remove (&overlay.host);
             if self.ov_topmost.contains(target) { self.ov_topmost.clear(); }
             if self.fgnd_ov_cache.contains(target) { self.fgnd_ov_cache.clear(); }
-            info! ("Removed Overlay from {:?}, tot: {:?}", overlay.target, overlays.len());
+            let kind = if overlay.auto_applied.is_set() { "auto" } else { "user" };
+            info! ("Removed [{}] overlay from {:?} .. act-Ovs: {:?}", kind, overlay.target, overlays.len());
             tray::update_tray__overlay_removed (overlay.target);
         }
         if overlays.is_empty() { self.disable_timer() }
@@ -470,7 +481,7 @@ impl WinDusky {
     fn clear_hwnd_overlays (&self) {
         // Reminder that this MUST be called from overlay-manager thread to have effect on overlay hwnds
         let mut overlays = self.overlays.write().unwrap();
-        info! ("Clearing all {:?} Color Effect Overlays", overlays.len());
+        info! ("Clearing all [{:?}] Color Effect Overlays", overlays.len());
 
         let hwnds : Vec<_> = overlays.keys().copied().collect();
         for hwnd in hwnds {
@@ -541,16 +552,35 @@ impl WinDusky {
         }
     }
     fn handle_req__overlay_create (&self, target:Hwnd, effect:ColorEffect) {
-        self.create_overlay (target, effect);
+        self.create_overlay (target, effect, false);
+    }
+    fn handle_req__overlay_create_auto (&self, target:Hwnd, effect:ColorEffect) {
+        self.create_overlay (target, effect, true);
     }
     fn handle_req__overlay_remove (&self, target:Hwnd) {
         self.remove_overlay (target);
         self.auto.register_user_unapplied (target);
         self.occl_marked.set();
     }
+    fn handle_req__overlay_remove_auto (&self, target:Hwnd) {
+        // only remove if this is still the auto-applied overlay (user toggles must be respected)
+        // .. note: the auto-overlay cache is already marked dark by the verifier that requested this
+        if self.is_auto_overlay (target) {
+            // the verifier already logged the verdict that led here, so this is just the action at debug
+            info! ("Removing auto-verified (false-positive) overlay from {:?}", target);
+            self.remove_overlay (target);
+        } else if self.has_overlay (&target) {
+            info! ("Auto-verify flagged overlay on {:?} as a false positive, but it is no longer auto-applied .. leaving it", target);
+        }
+        self.occl_marked.set();
+    }
 
     pub fn has_overlay (&self, hwnd: &Hwnd) -> bool {
         self.overlays .read() .is_ok_and (|ovs| ovs.contains_key (hwnd))
+    }
+
+    pub fn is_auto_overlay (&self, hwnd:Hwnd) -> bool {
+        self.overlays .read().unwrap() .get (&hwnd) .is_some_and (|ov| ov.auto_applied.is_set())
     }
 
 
@@ -592,7 +622,9 @@ impl WinDusky {
     pub fn post_req__gamma_guard_recheck (&self) { self.post_req (DuskyReq::RecheckGammaGuard, None, None) }
 
     pub fn post_req__overlay_create      (&self, targ:Hwnd, eff:ColorEffect) { self.post_req (DuskyReq::OverlayCreate, Some(targ), Some(eff.0)) }
+    pub fn post_req__overlay_create_auto (&self, targ:Hwnd, eff:ColorEffect) { self.post_req (DuskyReq::OverlayCreateAuto, Some(targ), Some(eff.0)) }
     pub fn post_req__overlay_remove      (&self, targ:Hwnd) { self.post_req (DuskyReq::OverlayRemove, Some(targ), None) }
+    pub fn post_req__overlay_remove_auto (&self, targ:Hwnd) { self.post_req (DuskyReq::OverlayRemoveAuto, Some(targ), None) }
 
     pub fn post_req__exit (&self) { unsafe {
         let _ = PostThreadMessageW (self.thread_id, WM_DESTROY, WPARAM (0), LPARAM(0));

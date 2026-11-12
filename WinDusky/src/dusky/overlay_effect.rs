@@ -78,6 +78,10 @@ pub struct Overlay {
     pub is_top : Flag,
     pub marked : Flag,
 
+    pub auto_applied : Flag,
+    // ^^ whether this overlay was auto-applied (rules/luminance) rather than user-toggled
+    // .. used so post-apply verification can self-heal false positives w/o touching user overlays
+
     pub viz_bounds : Option<Rect>
 }
 
@@ -89,7 +93,7 @@ impl Overlay {
     // Reminder : Windows created by one thread can only be removed by the same thread
     // .. hence all calls to here are best made from some single Overlay-Manager thread
 
-    pub(super) fn new (target:Hwnd, effect:ColorEffect) -> Result <Overlay, String> { unsafe {
+    pub(super) fn new (target:Hwnd, effect:ColorEffect, auto_applied: bool) -> Result <Overlay, String> { unsafe {
 
         let h_inst : Option<HINSTANCE> = GetModuleHandleW(None) .ok() .map(|h| h.into());
 
@@ -126,6 +130,7 @@ impl Overlay {
             effect : ColorEffectAtomic::new (effect),
             is_top : Flag::new(false),
             marked : Flag::new(false),
+            auto_applied : Flag::new(auto_applied),
             viz_bounds : None,
         };
 
@@ -225,7 +230,8 @@ impl Overlay {
     } }
 
     pub(super) fn destroy (&self) { unsafe {
-        info! ("Clearing overlay for {:?}", self.target);
+        // the caller already logs the removal (and whether it was an auto or user overlay)
+        tracing::debug! ("Clearing overlay for {:?}", self.target);
         let _ = DestroyWindow (self.host.into());
     } }
 
@@ -244,7 +250,7 @@ impl Overlay {
     } }
     pub fn apply_effect_cycled (&self, forward: Option<bool>) -> ColorEffect {
         let effect = if let Some(forward) = forward { self.effect.cycle (forward) } else { self.effect.load() };
-        info! ("Setting Color Effect on {:?} to : {:?}", self.target, effect.name());
+        info! ("Setting Color Effect on {:?} to : [{:?}]", self.target, effect.name());
         self.apply_color_effect (effect.get());
         effect
     }

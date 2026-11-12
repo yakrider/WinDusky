@@ -88,13 +88,16 @@ impl SysEventsListener {
         //tracing::debug! ("received system event: {event:?}");
         match event {
             Logon | Resume | Unlock | DisplayOn => {
-                std::thread::spawn (|| {
+                std::thread::spawn (move || {
                     let jitter_ms = 500 + rand::rng().random_range(0..500) as u64;
+                    tracing::info! ("System event: [{:?}] .. scheduling gamma-guard recheck in {}ms", event, jitter_ms);
                     std::thread::sleep (std::time::Duration::from_millis (jitter_ms));
                     WinDusky::instance().post_req__gamma_guard_recheck();
                 });
             },
-            _ => {}
+            _ => {
+                tracing::debug! ("System event: [{:?}] (no action)", event);
+            }
         }
     }
 

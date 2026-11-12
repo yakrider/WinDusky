@@ -177,7 +177,7 @@ gamma_presets = [
 # The lack of this setting, or this being set to 0.0 means luminance based auto-overlay is to be disabled
 # The default value is 0.7
 # Note: Using this mechanism is recommended, and if so, the other rules can be commented out, else can uncomment the other rules
-auto_overlay_luminance__threshold = 0.7
+auto_overlay_luminance__threshold = 0.65
 
 
 # Typically WinDusky uses the PrintWindow method to have request target app to draw its own pixels for us to calculate average luminance on
@@ -192,7 +192,25 @@ auto_overlay_luminance__use_alternate_method = false
 # Specifying a delay here can help avoid some of those, at the cost of making overlays slower for all newly created windows
 # The suggested value for this, if using alternate method, is 100 (in milliseconds), else a value of 0 can still be adequate
 # (In addition, can simply add any such problematic exes to the exe exclusion list instead)
-auto_overlay_luminance__delay_ms = 0
+auto_overlay_luminance__delay_ms = 200
+
+
+# After auto-applying an overlay, WinDusky can re-check the window a couple of times to catch 'white flash' false positives
+# This is for dark-mode windows that briefly paint white when brought to foreground from a cold hideaway / restore
+# If all the re-check samples come up dark, the overlay is removed and that window is remembered as dark for the session
+# (i.e. the user need not manually un-toggle it, and it wont be re-applied on subsequent foregrounds)
+# Set to false to disable this post-apply verification
+auto_overlay_luminance__verify_after_apply = true
+
+# Interval (in milliseconds) for post-apply verification samples
+# The first sample is taken one interval after the overlay is applied (so this is also the settle delay)
+# and samples are then taken one interval apart, up to the count specified below
+auto_overlay_luminance__verify_interval_ms = 400
+
+# Number of verification samples to take (minimum 2) .. the overlay is removed once TWO CONSECUTIVE samples come up dark
+# Note that 'inconclusive' samples (fully black/white captures from unpainted windows) reset the streak
+# Increase this (and/or the interval) if the offending apps take longer to settle after a white flash
+auto_overlay_luminance__verify_samples = 3
 
 
 # Comma separated list of exes to exclude from luminance based auto-overlay application
@@ -216,7 +234,8 @@ auto_overlay_exes = [
 
 # List of Window-classes for which WinDusky should automatically try to apply color effect as specified
 # If no color effect is specified, the default color effect will be applied
-# each entry must have the 'class_name' field, and can optionally specify 'effect', and a list of exe to exclude in 'exe_exclusions'
+# each entry must have the 'class_name' field, and can optionally specify 'effect', and a list of exe to exclude in 'exclusion_exes'
+# (excluded exes are fully excluded from auto-overlay when their window matches this class, i.e. not even luminance based rules apply)
 # Default (if not using luminance based auto-overlay) is to have only "#32770" which is the window class for all windows dialog popups
 auto_overlay_window_classes = [
 #    {

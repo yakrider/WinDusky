@@ -47,7 +47,7 @@ impl WinDusky {
                 warn! ("Failed to parse hotkey to register for id: {id:?} !!");
                 return
             };
-            info! ("Registering hotkey id:{:?} .. {:?}", id, &hotkey);
+            info! ("Registering hotkey id:[{:?}] .. [{:?}]", id, &hotkey);
             if RegisterHotKey (
                 None,  id as _,  hotkey.hk_mod() | MOD_NOREPEAT,  hotkey.key.to_vk_code() as _
             ) .is_err() {

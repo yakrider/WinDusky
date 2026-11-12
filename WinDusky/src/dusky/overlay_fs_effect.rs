@@ -36,7 +36,7 @@ impl FullScreenOverlay {
     pub(super) fn toggle (&self) -> bool {
         let enabled = !self.enabled.toggle();
         self.active .store (enabled);
-        info! ("Setting FULL-SCREEN_OVERLAY mode to : {} !!", if enabled {"ON"} else {"OFF"} );
+        info! ("Setting [FULL-SCREEN-OVERLAY] mode to : [{}] !!", if enabled {"ON"} else {"OFF"} );
         if enabled { self.toggle_effect_active(); }
         else { self.apply_color_effect (COLOR_EFF__IDENTITY) };
         enabled
@@ -46,7 +46,7 @@ impl FullScreenOverlay {
         let prior = self.enabled.swap(enabled);
         self.active .store (enabled);
         if prior != enabled {
-            info! ("Setting FULL-SCREEN_OVERLAY mode to : {} !!", if enabled {"ON"} else {"OFF"} );
+            info! ("Setting [FULL-SCREEN-OVERLAY] mode to : [{}] !!", if enabled {"ON"} else {"OFF"} );
             if enabled { self.toggle_effect_active(); }
             else { self.apply_color_effect (COLOR_EFF__IDENTITY) };
         }
@@ -75,7 +75,7 @@ impl FullScreenOverlay {
 
     pub(super) fn unapply_effect (&self) -> Option<ColorEffect> {
         let prior = self.effect.load();
-        info! ("Clearing Full Screen Overlay color effect .. (the mode remains active)!");
+        info! ("Clearing [FULL-SCREEN-OVERLAY] color effect .. (the mode remains active)!");
         self.active.clear();
         self.apply_color_effect (COLOR_EFF__IDENTITY);
         Some (prior)
@@ -83,13 +83,13 @@ impl FullScreenOverlay {
 
     fn apply_color_effect (&self, effect: MAGCOLOREFFECT) { unsafe {
         if ! MagSetFullscreenColorEffect (&effect) .as_bool() {
-            error! ("Error setting Fullscreen Color Effect : {:?}", GetLastError());
+            error! ("Error setting [FULL-SCREEN-OVERLAY] Color Effect : {:?}", GetLastError());
         }
     } }
 
     pub(super) fn apply_effect_cycled (&self, forward: Option<bool>) -> ColorEffect {
         let effect = if let Some(forward) = forward { self.effect.cycle (forward) } else { self.effect.load() };
-        info! ("Setting Full Screen Overlay Color Effect to : {:?}", effect.name());
+        info! ("Setting [FULL-SCREEN_OVERLAY] Color Effect to : [{:?}]", effect.name());
         self.apply_color_effect (effect.get());
         self.active.set();
         effect

@@ -213,7 +213,7 @@ pub fn calculate_avg_luminance (hwnd: Hwnd, use_bitblt: bool) -> Option<u8> {
 pub fn debug_display_hwnd_capture(hwnd: Hwnd, use_bitblt: bool) {
     use tracing::{debug, info, warn};
     let capture_method = if use_bitblt { "BitBlt" } else { "PrintWindow" };
-    info! ("Attempting debug capture for {:?} using {}", hwnd, capture_method);
+    info! ("Attempting debug capture for {:?} using [{}]", hwnd, capture_method);
 
     if let Some((buffer, width, height)) = capture_hwnd (hwnd, use_bitblt) {
 

@@ -20,6 +20,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::HOT_KEY_MODIFIERS;
 use windows::Win32::UI::Magnification::MAGCOLOREFFECT;
 
 use toml_edit::{DocumentMut, Item, Table, Value};
+use itertools::Itertools;
 
 use crate::*;
 use crate::keys::VKey;
@@ -35,10 +36,16 @@ pub struct Config {
 
 
 
-#[derive (Debug)]
+#[derive ()]
 pub struct HotKey {
     pub key : VKey,
     pub modifiers : Vec <VKey>,
+}
+impl std::fmt::Debug for HotKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mods = self.modifiers.iter().map (|m| format!("{:?}", m)) .join(" + ");
+        write! (f, "{} + {:?}", mods, self.key)
+    }
 }
 impl HotKey {
     pub fn hk_mod (&self) -> HOT_KEY_MODIFIERS {
@@ -115,6 +122,22 @@ fn _is_writeable (path: &Path) -> bool {
 fn is_writeable (path: &Path) -> bool {
     fs::OpenOptions::new().write(true).create(true).truncate(false).open(path).is_ok()
     // note that ^^ this is similar to 'touch' and will create an empty file if it doesnt exist
+}
+
+
+// TOML distinguishes integers from floats .. so when reading numeric config values, accept either form
+// (e.g. a value written as `1` rather than `1.0`, or vice versa)
+fn value_as_float (v:&Value) -> Option <f32> {
+    v.as_float() .map (|n| n as f32)
+        .or_else (|| v.as_integer() .map (|n| n as f32))
+}
+fn item_as_float (item:&Item) -> Option <f32> {
+    item.as_float() .map (|n| n as f32)
+        .or_else (|| item.as_integer() .map (|n| n as f32))
+}
+fn value_as_u32 (v:&Value) -> Option <u32> {
+    v.as_integer() .map (|n| n as u32)
+        .or_else (|| v.as_float() .map (|n| n as u32))
 }
 
 
@@ -287,9 +310,8 @@ impl Config {
 
     fn get_float (&self, key:&str) -> f32 {
         self.toml.read().unwrap().as_ref()
-            .and_then (|t| t.get(key))
-            .and_then (|t| t.as_float().map(|n| n as f32))
-            .unwrap_or ( self.default.get(key) .and_then (|t| t.as_float().map(|n| n as f32)) .unwrap_or_default() )
+            .and_then (|t| t.get(key)) .and_then (item_as_float)
+            .unwrap_or_else (|| self.default.get(key) .and_then (item_as_float) .unwrap_or_default())
     }
 
     fn get_string (&self, key:&str) -> String {
@@ -314,11 +336,11 @@ impl Config {
 
     pub fn check_dusky_conf_version_match (&self) -> bool {
         let conf_version = self.toml.read().unwrap().as_ref().unwrap() .get("dusky_conf_version")
-            .and_then (|t| t.as_float().map(|n| n as f32)) .unwrap_or_default();
+            .and_then (item_as_float) .unwrap_or_default();
         info! ("Using user conf WinDusky.conf.toml with version string : {:?}", conf_version);
 
         let default_conf_version = self.default.get("dusky_conf_version")
-            .and_then (|t| t.as_float().map(|n| n as f32)) .unwrap_or_default();
+            .and_then (item_as_float) .unwrap_or_default();
 
         if conf_version != default_conf_version {
             warn! (" !!! WARNING !!! CONF VERSION MISMATCH : Expected {:?} .. Found {:?}", default_conf_version, conf_version);
@@ -397,6 +419,16 @@ impl Config {
         self.get_string_array ("auto_overlay_luminance__exclusion_exes")
     }
 
+    pub fn get_auto_overlay_luminance__verify_after_apply (&self) -> bool {
+        self.check_flag ("auto_overlay_luminance__verify_after_apply")
+    }
+    pub fn get_auto_overlay_luminance__verify_interval_ms (&self) -> u32 {
+        self.get_float ("auto_overlay_luminance__verify_interval_ms") .max(0.0) as u32
+    }
+    pub fn get_auto_overlay_luminance__verify_samples (&self) -> u32 {
+        (self.get_float ("auto_overlay_luminance__verify_samples") as u32) .max(2)
+    }
+
     pub fn get_auto_overlay_luminance__use_alternate (&self) -> bool {
         self.check_flag ("auto_overlay_luminance__use_alternate_method")
     }
@@ -465,10 +497,10 @@ impl Config {
                 }
             }
             else if let Some (Item::Value (Value::InlineTable(table))) = table .get("dynamic") {
-                let brightness = table .get("brightness") .and_then (|v| v.as_float() .map (|f| f as f32)) .unwrap_or (1.0);
-                let contrast   = table .get("contrast")   .and_then (|v| v.as_float() .map (|f| f as f32)) .unwrap_or (1.0);
-                let saturation = table .get("saturation") .and_then (|v| v.as_float() .map (|f| f as f32)) .unwrap_or (1.0);
-                let hue_rotate = table .get("hue_rotate") .and_then (|v| v.as_integer() .map (|v| v as f32)) .unwrap_or (0.0);
+                let brightness = table .get("brightness") .and_then (value_as_float) .unwrap_or (1.0);
+                let contrast   = table .get("contrast")   .and_then (value_as_float) .unwrap_or (1.0);
+                let saturation = table .get("saturation") .and_then (value_as_float) .unwrap_or (1.0);
+                let hue_rotate = table .get("hue_rotate") .and_then (value_as_float) .unwrap_or (0.0);
 
                 let spec = DynamicEffectSpec::new (brightness, contrast, saturation, hue_rotate);
                 //tracing::debug! ("loading: {spec:?}");
@@ -519,10 +551,10 @@ impl Config {
     fn parse_gamma_preset (v: &Value) -> Option <GammaPresetSpec> {
         let entry = v .as_inline_table()?;
         let preset     = entry .get ("preset")     .and_then (|s| s.as_str()     .map(|s| s.to_string()))?;
-        let gamma      = entry .get ("gamma")      .and_then (|v| v.as_float()   .map(|f| f as f32))?;
-        let bright     = entry .get ("brightness") .and_then (|v| v.as_float()   .map(|f| f as f32))?;
-        let contrast   = entry .get ("contrast")   .and_then (|v| v.as_float()   .map(|f| f as f32))?;
-        let color_temp = entry .get ("color_temp") .and_then (|v| v.as_integer() .map(|i| i as u32))?;
+        let gamma      = entry .get ("gamma")      .and_then (value_as_float)?;
+        let bright     = entry .get ("brightness") .and_then (value_as_float)?;
+        let contrast   = entry .get ("contrast")   .and_then (value_as_float)?;
+        let color_temp = entry .get ("color_temp") .and_then (value_as_u32)?;
 
         let gbc = gamma::GBC::new (gamma, bright, contrast);
         Some ( GammaPresetSpec { preset, gbc, color_temp } )

@@ -117,9 +117,11 @@ enum MenuId {
     AutoStart,
     AutoStartElev,
     GenElevLink,
+
+    OpenConfLoc,
+    OpenLogs,
     EditConf,
     ResetConf,
-    OpenConfLoc,
 
     Restart,
     Exit,
@@ -155,6 +157,7 @@ impl MenuId {
             AutoStartElev  => "Auto Start as Admin",
             GenElevLink    => "Create Elev Launch Link",
             OpenConfLoc    => "Open Config Location",
+            OpenLogs       => "View Logs",
             EditConf       => "Edit Config File",
             ResetConf      => "Reset Config File",
 
@@ -276,13 +279,14 @@ fn build_tray (wd: &'static WinDusky) -> TrayDat {
 
     let version       = make_menu_item (MenuId::Version, false);
     let open_conf_loc = make_menu_item (MenuId::OpenConfLoc, true);
+    let view_logs     = make_menu_item (MenuId::OpenLogs, true);
     let edit_conf     = make_menu_item (MenuId::EditConf, true);
     let reset_conf    = make_menu_item (MenuId::ResetConf, true);
 
     let conf_submenu  = make_sub_menu (MenuId::Configs, true);
     let _ = conf_submenu .append_items ( &[ &version, &sep ] );
     let _ = conf_submenu .append_items ( &[ &auto_start, &auto_start_elev, &elev_launch_link, &sep ] );
-    let _ = conf_submenu .append_items ( &[ &open_conf_loc, &edit_conf, &reset_conf ] );
+    let _ = conf_submenu .append_items ( &[ &open_conf_loc, &view_logs, &edit_conf, &sep, &reset_conf ] );
 
     let restart = make_menu_item (MenuId::Restart, true);
     let exit    = make_menu_item (MenuId::Exit, true);
@@ -759,6 +763,7 @@ fn exec_menu_action (id: &str, tray: &TrayDat) {
             GenElevLink    => { autostart::proc_req__toggle_elev_launch_link_gen() }
 
             OpenConfLoc => { tray.wd.conf.trigger_config_loc_open(); }
+            OpenLogs    => { tray.wd.conf.trigger_log_file_open(); }
             EditConf    => { tray.wd.conf.trigger_config_file_edit(); }
             ResetConf   => { tray.wd.conf.trigger_config_file_reset(); }
 

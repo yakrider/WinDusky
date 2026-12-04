@@ -24,6 +24,7 @@ mod tray;
 mod win_utils;
 mod autostart;
 mod sys_events;
+mod sw_status;
 
 fn main() {
 
@@ -36,6 +37,7 @@ fn main() {
     tracing::info! (" ------------ [ WinDusky Startup ] ------------ ");
     let wd = dusky::WinDusky::init(conf) .expect("ERROR initialising WinDusky");
 
+    sw_status::start_ticker();
 
     thread::spawn (|| {
         tray::start_system_tray_monitor (wd);

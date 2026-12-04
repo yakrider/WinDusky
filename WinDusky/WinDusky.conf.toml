@@ -11,6 +11,9 @@
 # Upon startup, if the conf file is not present in the location selected as above, a default conf file will be created in that location
 # Configurations modified at run time will be written back to this file
 # Most changes to this file (unless specified in the config) will be picked up by the application upon restart
+#
+# Note that if this config is ever reset (from the tray menu, or because it could not be parsed upon startup), the existing
+# file is first copied to "WinDusky.conf.toml.bkp" in the same location, so any user customizations are not lost
 
 
 
@@ -29,6 +32,15 @@ logging_enabled = true
 
 # Level of logging (if enabled) .. default is "INFO" .. options are "DEBUG", "INFO", "WARN", "ERROR"
 logging_level = "INFO"
+
+
+
+# Push the active gamma preset to switche's status bar .. default is false
+# This is only of any use when switche is installed and running alongside dusky: it then shows up
+# .. as a cell on switche's bottom bar, with the preset's values on hover. While this is off
+# .. nothing is ever written to switche's pipe, so dusky does not care whether it exists at all
+# Note: like logging above, this is only picked up upon restarting the application
+switche_statusbar_enabled = false
 
 
 

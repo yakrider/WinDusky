@@ -3,17 +3,19 @@
 use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
 use std::mem::zeroed;
+use std::path::Path;
 use std::sync::{LazyLock, Mutex, RwLock};
 use std::os::windows::prelude::{OsStrExt, OsStringExt};
 use tracing::error;
 
-use windows::core::{BOOL, PWSTR};
+use windows::core::{BOOL, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_INSUFFICIENT_BUFFER, HANDLE, HWND, LPARAM, MAX_PATH, POINT};
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
 use windows::Win32::System::Threading::*;
 use windows::Win32::System::WindowsProgramming::GetUserNameW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT};
+use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::types::Hwnd;
@@ -288,3 +290,18 @@ unsafe extern "system" fn enum_child_proc_check_mdi (hwnd: HWND, lparam: LPARAM)
 
 
 
+
+
+/// Opens a file, folder or url with its default (shell-associated) application
+/// .. on failure, returns the shell-execute error code (which is always <= 32)
+pub fn shell_open_path (path:&Path) -> Result <(), i32> { unsafe {
+    let path_wide : Vec <u16> = path.as_os_str() .encode_wide() .chain (std::iter::once(0)) .collect();
+    let h_inst = ShellExecuteW (
+        None, PCWSTR::null(), PCWSTR(path_wide.as_ptr()), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL
+    );
+    // note: shell-execute returns a value > 32 on success .. (values <= 32 are error codes)
+    match h_inst.0 as usize {
+        v if v > 32 => Ok (()),
+        v           => Err (v as i32),
+    }
+} }

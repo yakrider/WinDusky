@@ -44,6 +44,10 @@ impl GBC {
         GBC { gamma, bright, contrast }
     }
 
+    pub fn gamma    (&self) -> f32 { self.gamma }
+    pub fn bright   (&self) -> f32 { self.bright }
+    pub fn contrast (&self) -> f32 { self.contrast }
+
     /// Gamma ramp are arrays of 256 mapping values for each channel (r,g,b)
     pub fn create_gamma_ramp (&self) -> [[u16; 256]; 3] {
         let max_gamma = 4.4f32;

@@ -124,6 +124,22 @@ fn is_writeable (path: &Path) -> bool {
     // note that ^^ this is similar to 'touch' and will create an empty file if it doesnt exist
 }
 
+/// Returns the newest dated log file in the given directory (ignoring the rolling appender's 'latest' symlink)
+fn get_newest_log_file (dir:&Path) -> Option <PathBuf> {
+    fs::read_dir (dir) .ok()?
+        .filter_map (|e| e.ok())
+        .filter (|e| {
+            let fname = e.file_name();
+            let fname = fname.to_string_lossy();
+            fname .starts_with ("WinDusky_log_")
+                && fname .ends_with (".log")
+                && fname .as_ref() != "WinDusky_log_latest_.log"
+        })
+        .filter_map (|e| e.metadata() .ok() .filter (|m| m.is_file()) .and_then (|m| m.modified() .ok()) .map (|t| (t, e.path())) )
+        .max_by_key (|(t, _)| *t)
+        .map (|(_, p)| p)
+}
+
 
 // TOML distinguishes integers from floats .. so when reading numeric config values, accept either form
 // (e.g. a value written as `1` rather than `1.0`, or vice versa)
@@ -161,6 +177,10 @@ impl Config {
 
     pub const CONF_FILE_NAME  : &'static str = "WinDusky.conf.toml";
 
+    /// Suffix we append to the config-file name for its (single-slot) backup, which lives in the same
+    /// directory as the config itself .. e.g. 'WinDusky.conf.toml.bkp'
+    pub const CONF_BKP_SUFFIX : &'static str = ".bkp";
+
 
     fn get_config_file (&self) -> Option<PathBuf> {
         let app_dir_loc = get_app_dir() .map (|p| p.join (Self::CONF_FILE_NAME));
@@ -189,35 +209,145 @@ impl Config {
         } }
         None
     }
+    /// Path of the config's single-slot backup file, which is kept right next to the config itself
+    pub fn get_config_bkp_file (&self) -> Option<PathBuf> {
+        let conf_path = self.get_config_file()?;
+        let mut bkp_name = conf_path.file_name()?.to_os_string();
+        bkp_name.push (Self::CONF_BKP_SUFFIX);
+        Some (conf_path.with_file_name (bkp_name))
+    }
 
 
     pub fn trigger_config_loc_open (&'static self) {
         if let Some(conf_loc) = self.get_config_loc() {
-            let _ = std::process::Command::new("cmd").arg("/c").arg("start").arg(conf_loc).spawn();
+            if let Err (code) = win_utils::shell_open_path (&conf_loc) {
+                warn! ("[open-conf-loc] could not open {:?} (shell-execute code {})", conf_loc, code);
+            }
         }
     }
     pub fn trigger_config_file_edit (&'static self) {
         if let Some(conf_path) = self.get_config_file() {
-            let _ = std::process::Command::new("cmd").arg("/c").arg("start").arg(conf_path).spawn();
+            if let Err (code) = win_utils::shell_open_path (&conf_path) {
+                warn! ("[edit-config] could not open {:?} (shell-execute code {})", conf_path, code);
+            }
         }
     }
-    pub fn trigger_config_file_reset (&self) {
+    /// Opens the latest log file (the rolling appender's 'latest' symlink) in its default application
+    pub fn trigger_log_file_open (&'static self) {
+        let Some (log_loc) = self.get_config_loc() else {
+            warn! ("[open-log] no usable log location");
+            return
+        };
+        let latest_log = log_loc .join ("WinDusky_log_latest_.log");
+        // note: we open the symlink's target rather than the symlink itself .. shell-execute refuses
+        // .. symlink paths outright, and the appender rotates the link anyway, so the dated log is what we want to show
+        let latest_target = fs::read_link (&latest_log) .ok()
+            .map (|t| if t.is_absolute() { t } else { log_loc .join (t) });
+        let Some (log_file) = latest_target .filter (|t| t.is_file()) .or_else (|| get_newest_log_file (&log_loc)) else {
+            warn! ("[open-log] no log files found in {:?} .. opening the folder instead", log_loc);
+            if let Err (code) = win_utils::shell_open_path (&log_loc) {
+                warn! ("[open-log] could not open the log folder either (shell-execute code {})", code);
+            }
+            return
+        };
+        info! ("[open-log] opening {:?}", log_file);
+        if let Err (code) = win_utils::shell_open_path (&log_file) {
+            warn! ("[open-log] shell-open failed for {:?} (shell-execute code {})", log_file, code);
+        }
+    }
+    /// Copies the current on-disk config out to its single-slot backup (same dir), and reports whether
+    /// the config file is therefore safe to overwrite.
+    ///
+    /// We only skip the copy when there is nothing to lose, i.e. when the config file does not exist
+    /// (first run), is empty, or is still exactly the packaged default. In that last case we also
+    /// deliberately leave any existing backup alone, so a second (or third) reset cannot replace a
+    /// backup holding the user's real customizations with default content.
+    fn backup_config_file (&self) -> bool {
+        let Some (conf_path) = self.get_config_file() else {
+            return true // no usable config location .. nothing can be persisted (nor protected)
+        };
+        let Ok (metadata) = fs::metadata (&conf_path) else {
+            return true // no existing config file .. nothing to back up
+        };
+        if !metadata.is_file() || metadata.len() == 0 {
+            return true
+        }
+        match fs::read_to_string (&conf_path) {
+            Ok (cfg_str) if cfg_str == self.default.to_string() => return true,
+            Ok (_) => {}
+            // if we cant read it as text, we'll still copy it byte for byte below .. (eg non-utf8 edits)
+            Err (e) => warn! ("[conf-backup] could not read {:?} ({}) .. copying it as raw bytes", conf_path, e),
+        }
+        let Some (bkp_path) = self.get_config_bkp_file() else {
+            warn! ("[conf-backup] could not determine a backup path for {:?}", conf_path);
+            return false
+        };
+        if let Err (e) = fs::copy (&conf_path, &bkp_path) {
+            warn! ("[conf-backup] failed to copy {:?} to {:?} : {}", conf_path, bkp_path, e);
+            return false
+        }
+        info! ("[conf-backup] backed up {:?} to {:?}", conf_path, bkp_path);
+        true
+    }
+
+
+    /// Resets the config to the packaged default and writes that back over the on-disk config.
+    ///
+    /// Since a reset discards all user customizations, the config being reset is first copied to its
+    /// single-slot backup (see backup_config_file), and the overwrite only proceeds if that copy
+    /// succeeded .. (returns whether the reset was applied)
+    pub fn trigger_config_file_reset (&self) -> bool {
+        if !self.backup_config_file() {
+            warn! ("[conf-reset] could not back up the existing config .. leaving it untouched rather than overwriting it");
+            return false
+        }
         self.toml.write().unwrap() .replace (self.default.clone());
-        self.write_back_toml();
+        if !self.write_back_toml() {
+            warn! ("[conf-reset] config was reset in memory, but could not be written to disk");
+            return false
+        }
+        true
     }
 
 
     pub fn load (&self) {
-        if let Some(conf_path) = self.get_config_file().as_ref() {
-            if let Ok(cfg_str) = fs::read_to_string(conf_path) {
-                if !cfg_str.trim().is_empty() {
-                    if let Ok(toml) = DocumentMut::from_str(&cfg_str) {
-                        // successfully read and parsed a writeable non-empty toml, we'll use that
-                        self.toml.write().unwrap().replace(toml);
-                        return
-        }   }   }  }
-        // there's no writeable location, or the file was empty, or we failed to read or parse it .. load default and write back
-        self.trigger_config_file_reset();
+        let Some (toml) = self.read_config_file() else {
+            // there's no writeable location, or the file was empty, or we failed to read or parse it ..
+            // .. so we'll load the packaged defaults and write those back (keeping a backup of whatever
+            // .. the config file held before, see trigger_config_file_reset)
+            self.trigger_config_file_reset();
+            return
+        };
+        self.toml.write().unwrap().replace(toml);
+    }
+
+    /// Reads and parses the config file, logging why it couldnt be used (in which case it returns None)
+    fn read_config_file (&self) -> Option <DocumentMut> {
+        let Some (conf_path) = self.get_config_file() else {
+            warn! ("[conf-load] no writeable config location found .. falling back to packaged defaults");
+            return None
+        };
+        let cfg_str = match fs::read_to_string (&conf_path) {
+            Ok (cfg_str) => cfg_str,
+            Err (e) if e.kind() == io::ErrorKind::NotFound => {
+                info! ("[conf-load] no config file at {:?} .. using packaged defaults", conf_path);
+                return None
+            }
+            Err (e) => {
+                warn! ("[conf-load] could not read {:?} ({}) .. using packaged defaults", conf_path, e);
+                return None
+            }
+        };
+        if cfg_str.trim().is_empty() {
+            info! ("[conf-load] config file at {:?} is empty .. using packaged defaults", conf_path);
+            return None
+        }
+        match DocumentMut::from_str (&cfg_str) {
+            Ok (toml) => Some (toml),
+            Err (e) => {
+                warn! ("[conf-load] could not parse {:?} ({}) .. using packaged defaults", conf_path, e);
+                None
+        }   }
     }
 
     pub fn _reload_log_level (&self) {
@@ -279,14 +409,15 @@ impl Config {
     }
 
 
-    fn write_back_toml (&self) {
+    fn write_back_toml (&self) -> bool {
         //debug! ("write_back_toml");
-        let conf_path = self.get_config_file();
-        if conf_path.is_none() { return }
-        let _ = fs::write (
-            conf_path.as_ref().unwrap(),
-            self.toml.read().unwrap().as_ref() .map (|d| d.to_string()).unwrap_or_default()
-        );
+        let Some (conf_path) = self.get_config_file() else { return false };
+        let toml_str = self.toml.read().unwrap().as_ref() .map (|d| d.to_string()) .unwrap_or_default();
+        if let Err (e) = fs::write (&conf_path, toml_str) {
+            warn! ("[conf-write] failed to write {:?} : {}", conf_path, e);
+            return false
+        }
+        true
     }
     #[allow (dead_code)]
     fn write_back_toml_if_changed (&'static self) {
@@ -335,7 +466,10 @@ impl Config {
 
 
     pub fn check_dusky_conf_version_match (&self) -> bool {
-        let conf_version = self.toml.read().unwrap().as_ref().unwrap() .get("dusky_conf_version")
+        let toml_guard = self.toml.read().unwrap();
+        let Some (toml) = toml_guard.as_ref() else { return true };
+        // ^^ nothing is loaded when even the reset fallback couldnt be written (eg no config path at all)
+        let conf_version = toml .get("dusky_conf_version")
             .and_then (item_as_float) .unwrap_or_default();
         info! ("Using user conf WinDusky.conf.toml with version string : {:?}", conf_version);
 
@@ -352,6 +486,11 @@ impl Config {
 
     pub fn check_flag__logging_enabled (&self) -> bool {
         self.check_flag ("logging_enabled")
+    }
+    /// whether we push anything to switche's status bar .. (opt-in: running switche is not a
+    /// .. requirement of running dusky, so nothing is pumped unless the configs ask for it)
+    pub fn check_flag__switche_statusbar_enabled (&self) -> bool {
+        self.check_flag ("switche_statusbar_enabled")
     }
     pub fn get_log_level (&self) -> LevelFilter {
         if !self.check_flag__logging_enabled() {

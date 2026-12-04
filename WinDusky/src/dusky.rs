@@ -270,7 +270,13 @@ impl WinDusky {
             gamma::reset_screen_ramp();
             tray::update_tray__gamma_state (false, true, None);
         }
+        sw_status::gamma_changed();
     }
+
+    // helpers for the switche statusbar info pusher
+    pub fn gamma_active (&self) -> bool { self.gamma_active.is_set() }
+    pub fn gamma_preset (&self) -> GammaPreset { GammaPreset::from (&self.gamma_preset) }
+
     fn check_active_gamma_preset_match (&self) -> Option <bool> {
         let preset = GammaPreset::from (&self.gamma_preset) .get();
         gamma::check_active_gamma_match (&preset.gbc, preset.color_temp)
@@ -653,7 +659,6 @@ impl WinDusky {
     } }
 
 }
-
 
 
 
